@@ -69,6 +69,14 @@
         
         .payment-result { margin-top: 15px; padding-top: 10px; border-top: 2px dashed var(--border); }
         .date-line { font-family: monospace; font-weight: bold; font-size: 1.2rem; color: var(--accent); margin-bottom: 5px; }
+        .pay-date-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .pay-date-pick { position: relative; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px; border: 1px dashed #B9C3B8; border-radius: 8px; cursor: pointer; font: inherit; color: inherit; }
+        .pay-date-pick:hover { background: #F0F2EB; }
+        .pay-date-pick.custom { border-style: solid; border-color: #C9A27E; background: #FAF3EA; color: #9A6B45; }
+        .pay-date-pick .ui-icon { width: 15px; height: 15px; opacity: 0.7; }
+        .pay-date-pick input[type="date"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; pointer-events: none; }
+        .pay-date-reset { width: 32px; height: 32px; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; border-radius: 6px; color: #9A6B45; cursor: pointer; }
+        .pay-date-reset:hover { background: #EFE6E2; }
 
         .btn-save { width: 100%; padding: 14px; margin-top: 15px; background: var(--primary); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 1rem; transition: 0.2s; }
         .btn-save:hover { opacity: 0.9; }
@@ -314,6 +322,8 @@
     <symbol id="icon-scissors" viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"></circle><path d="M8.12 8.12 12 12"></path><path d="M20 4 8.12 15.88"></path><circle cx="6" cy="17" r="3"></circle><path d="m14.8 14.8 5.2 5.2"></path></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"></path></symbol>
     <symbol id="icon-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.986L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path></symbol>
+    <symbol id="icon-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></symbol>
     <symbol id="icon-x" viewBox="0 0 24 24"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 15V3"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></symbol>
 </svg>
@@ -1628,20 +1638,66 @@
         return useSlash ? `${resY}/${resM}/${resD}` : `${resY}${resM}${resD}`;
     }
 
+    // ===== 付款日期手動修改：{ 1: { def: 預設日(yyyMMdd), val: 自訂日(yyyMMdd) }, 2: {...} } =====
+    // 預設日改變（改基準日或期數）時，自訂日自動失效、回到新的預設
+    let dateOverrides = {};
+
+    function rocToIso(roc) {
+        if (!/^\d{7}$/.test(roc || '')) return '';
+        return `${parseInt(roc.substring(0, 3)) + 1911}-${roc.substring(3, 5)}-${roc.substring(5, 7)}`;
+    }
+    function isoToRoc(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+        return m ? `${parseInt(m[1]) - 1911}${m[2]}${m[3]}` : '';
+    }
+    function rocSlash(roc) { return `${roc.substring(0, 3)}/${roc.substring(3, 5)}/${roc.substring(5, 7)}`; }
+
+    function getPayDate(n) {
+        const def = getCalculatedDate(parseInt(document.getElementById(`p${n}Mon`).value || 0), false);
+        const o = dateOverrides[n];
+        if (o && o.def === def && o.val) return { roc: o.val, custom: o.val !== def, def };
+        if (o) delete dateOverrides[n];
+        return { roc: def, custom: false, def };
+    }
+
+    function payDateLine(n, amount) {
+        const d = getPayDate(n);
+        if (!/^\d{7}$/.test(d.roc)) return `<div class="date-line">${d.roc} &nbsp; $${fmt.format(amount)}</div>`;
+        return `<div class="date-line pay-date-line">` +
+            `<label class="pay-date-pick${d.custom ? ' custom' : ''}" title="點選修改付款日期">` +
+            `<span>${rocSlash(d.roc)}</span><svg class="ui-icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>` +
+            `<input type="date" value="${rocToIso(d.roc)}" aria-label="修改第${n}筆付款日期" onchange="setPayDate(${n}, this.value)"></label>` +
+            `<span>$${fmt.format(amount)}</span>` +
+            (d.custom ? `<button type="button" class="pay-date-reset" title="還原預設 ${rocSlash(d.def)}" aria-label="還原預設日期" onclick="resetPayDate(${n})"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rotate-ccw"></use></svg></button>` : '') +
+            `</div>`;
+    }
+
+    function setPayDate(n, iso) {
+        const roc = isoToRoc(iso);
+        const def = getCalculatedDate(parseInt(document.getElementById(`p${n}Mon`).value || 0), false);
+        if (roc) dateOverrides[n] = { def, val: roc }; else delete dateOverrides[n];
+        renderDetail();
+    }
+    function resetPayDate(n) { delete dateOverrides[n]; renderDetail(); }
+
     function renderDetail() {
         const net = parseFloat(document.getElementById('netAmount').value) || 0;
         const p1Pct = parseFloat(document.getElementById('p1Pct').value) || 0;
         const pDetail = document.getElementById('paymentDetail');
         if(net <= 0 || isNaN(p1Pct)) { pDetail.innerHTML = ""; return; }
         const pay1 = Math.round(net * (p1Pct / 100));
-        const date1 = getCalculatedDate(parseInt(document.getElementById('p1Mon').value || 0), true);
-        let html = `<div class="section-title">付款排程 (預覽)</div><div class="date-line">${date1} &nbsp; $${fmt.format(pay1)}</div>`;
+        let html = `<div class="section-title">付款排程 (預覽)</div>${payDateLine(1, pay1)}`;
         if (p1Pct < 100) {
             const pay2 = net - pay1;
-            const date2 = getCalculatedDate(parseInt(document.getElementById('p2Mon').value || 0), true);
-            html += `<div class="date-line">${date2} &nbsp; $${fmt.format(pay2)}</div>`;
+            html += payDateLine(2, pay2);
         }
         pDetail.innerHTML = html;
+        pDetail.querySelectorAll('.pay-date-pick').forEach(lb => lb.addEventListener('click', e => {
+            const inp = lb.querySelector('input');
+            if (e.target === inp) return;
+            e.preventDefault();
+            try { inp.showPicker(); } catch (err) { inp.focus(); inp.click(); }
+        }));
     }
 
     function saveData() {
@@ -1701,7 +1757,8 @@
             adjustmentAmount: document.getElementById('adjustmentAmount').value,
             netAmount: document.getElementById('netAmount').value,
             forceTaxInclusiveView: document.getElementById('forceTaxInclusiveView').checked,
-            lastCalcState: lastCalcState
+            lastCalcState: lastCalcState,
+            dateOverrides: JSON.parse(JSON.stringify(dateOverrides))
         };
         const recordBase = { 
             company: document.getElementById('companySelect').value, 
@@ -1714,14 +1771,14 @@
             saveMonth: saveMonthLabel,
             settings: settings 
         };
-        const date1_save = getCalculatedDate(parseInt(document.getElementById('p1Mon').value || 0), false);
+        const date1_save = getPayDate(1).roc;
         
         const newGroupId = editingGroupId ? editingGroupId : timestamp;
         const item1 = { ...recordBase, id: newGroupId + "_1", date: date1_save, desc: isInstallment ? `${baseDesc}(2-1)` : baseDesc, amount: pay1 };
         
         let item2 = null;
         if (isInstallment) { 
-            const date2_save = getCalculatedDate(parseInt(document.getElementById('p2Mon').value || 0), false);
+            const date2_save = getPayDate(2).roc;
             item2 = { ...recordBase, id: newGroupId + "_2", date: date2_save, desc: `${baseDesc}(2-2)`, amount: net - pay1 };
         }
 
@@ -1778,6 +1835,7 @@
         document.getElementById('forceTaxInclusiveView').checked = false;
         document.getElementById('processFormula').innerHTML = "請輸入資料...";
         document.getElementById('paymentDetail').innerHTML = "";
+        dateOverrides = {};
 
         if (keptBaseDate) document.getElementById('baseDate').value = keptBaseDate;
         else initBaseDate();
@@ -2125,7 +2183,8 @@ function toggleSort(field) {
             document.getElementById('p2Pct').value = s.p2Pct || "";
             document.getElementById('p2Mon').value = s.p2Mon || "";
             document.getElementById('baseDate').value = s.baseDate || "";
-            
+            dateOverrides = s.dateOverrides ? JSON.parse(JSON.stringify(s.dateOverrides)) : {};
+
             document.getElementById('workNote').value = s.originalWorkNote || item.desc || "";
             document.getElementById('inputAmount').value = s.inputAmount || "";
             document.getElementById('rawAmount').value = s.rawAmount || "";
