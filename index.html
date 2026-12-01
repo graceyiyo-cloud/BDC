@@ -169,6 +169,11 @@
         .bank-suggest-item { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; }
         .bank-suggest-code { font-family: monospace; color: var(--accent); flex: 0 0 auto; }
         .search-item.active { background: #E7EBE4; color: var(--primary); }
+        .note-suggest-item { display: flex; align-items: center; gap: 8px; padding: 10px 6px 10px 12px; }
+        .note-suggest-text { flex: 1 1 auto; min-width: 0; word-break: break-all; }
+        .note-suggest-text mark { background: #E3EADF; color: inherit; border-radius: 3px; padding: 0 1px; }
+        .note-suggest-del { flex: 0 0 auto; width: 32px; height: 32px; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; border-radius: 6px; color: #9AA69C; cursor: pointer; }
+        .note-suggest-del:hover { background: #EFE6E2; color: #A0675C; }
         input.auto-filled { background: #EEF2EB; border-color: #9AA69C; }
         .tax-lookup-col { position: relative; }
         .tax-lookup-status { position: absolute; top: 100%; left: 2px; margin-top: 2px; font-size: 0.72rem; color: #8A8C86; white-space: nowrap; }
@@ -351,9 +356,10 @@
         </div>
 
         <div class="row">
-            <div class="col">
+            <div class="col" style="position: relative;">
                 <label>工程內容 (明細)</label>
-                <input type="text" id="workNote" placeholder="例如：安西段-明祥行-3/26-4/25粗工53工">
+                <input type="text" id="workNote" placeholder="例如：安西段-明祥行-3/26-4/25粗工53工" autocomplete="off">
+                <div id="workNoteSuggest" class="search-results" role="listbox"></div>
             </div>
         </div>
 
@@ -975,6 +981,104 @@
         box.addEventListener('click', e => { const el = e.target.closest('.search-item'); if (el) pick(+el.dataset.i); });
         input.addEventListener('input', open);
         input.addEventListener('focus', open);
+        input.addEventListener('blur', close);
+        input.addEventListener('keydown', e => {
+            if (!isOpen()) return;
+            if (e.key === 'ArrowDown') { e.preventDefault(); index = Math.min(index + 1, items.length - 1); highlight(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); index = Math.max(index - 1, 0); highlight(); }
+            else if (e.key === 'Enter' && index >= 0) { e.preventDefault(); pick(index); }
+            else if (e.key === 'Escape') { e.preventDefault(); close(); }
+        });
+    }
+
+    // ===== 工程內容歷史：輸入部分內容即可帶入過去輸入過的完整明細 =====
+    const WORK_NOTE_HISTORY_KEY = 'workNoteHistory';
+    const WORK_NOTE_HISTORY_MAX = 1000;
+    let workNoteHistory = (() => {
+        try { const h = JSON.parse(localStorage.getItem(WORK_NOTE_HISTORY_KEY)); if (Array.isArray(h)) return h; } catch (e) {}
+        // 首次使用：從現有付款清單帶入
+        const seen = new Set(), list = [];
+        [...db].reverse().forEach(r => {
+            const n = ((r.settings && r.settings.originalWorkNote) || '').trim();
+            if (n && n !== '工程' && !seen.has(n)) { seen.add(n); list.push(n); }
+        });
+        localStorage.setItem(WORK_NOTE_HISTORY_KEY, JSON.stringify(list));
+        return list;
+    })();
+
+    function saveWorkNoteHistory() {
+        localStorage.setItem(WORK_NOTE_HISTORY_KEY, JSON.stringify(workNoteHistory));
+    }
+
+    function rememberWorkNote(note) {
+        note = (note || '').trim();
+        if (!note || note === '工程') return;
+        workNoteHistory = [note, ...workNoteHistory.filter(n => n !== note)].slice(0, WORK_NOTE_HISTORY_MAX);
+        saveWorkNoteHistory();
+    }
+
+    function searchWorkNoteHistory(q) {
+        q = (q || '').trim();
+        if (!q) return [];
+        const starts = [], contains = [];
+        for (const n of workNoteHistory) {
+            if (n === q) continue;
+            if (n.startsWith(q)) starts.push(n);
+            else if (n.includes(q)) contains.push(n);
+        }
+        return [...starts, ...contains].slice(0, 30);
+    }
+
+    function initWorkNoteSuggest() {
+        const input = document.getElementById('workNote');
+        const box = document.getElementById('workNoteSuggest');
+        let items = [], index = -1;
+        const isOpen = () => box.style.display === 'block';
+        const close = () => { box.style.display = 'none'; index = -1; };
+        const highlight = () => {
+            box.querySelectorAll('.search-item').forEach((el, i) => el.classList.toggle('active', i === index));
+            const el = box.children[index];
+            if (el) el.scrollIntoView({ block: 'nearest' });
+        };
+        const render = () => {
+            const q = input.value.trim();
+            items = searchWorkNoteHistory(q);
+            if (!items.length) return close();
+            box.innerHTML = items.map((n, i) => {
+                const at = n.indexOf(q);
+                const text = at < 0 ? escBankText(n)
+                    : escBankText(n.slice(0, at)) + '<mark>' + escBankText(q) + '</mark>' + escBankText(n.slice(at + q.length));
+                return `<div class="search-item note-suggest-item" role="option" data-i="${i}"><span class="note-suggest-text">${text}</span>` +
+                    `<button type="button" class="note-suggest-del" data-del="${i}" title="從歷史移除" aria-label="從歷史移除"><svg class="ui-icon" aria-hidden="true"><use href="#icon-x"></use></svg></button></div>`;
+            }).join('');
+            box.style.display = 'block';
+            box.scrollTop = 0;
+            index = -1;
+        };
+        const pick = i => {
+            const n = items[i]; if (n === undefined) return;
+            close();
+            input.value = n;
+            input.dispatchEvent(new Event('change'));
+            const len = n.length;
+            input.setSelectionRange(len, len);
+        };
+        box.addEventListener('mousedown', e => e.preventDefault());
+        box.addEventListener('click', e => {
+            const del = e.target.closest('.note-suggest-del');
+            if (del) {
+                e.stopPropagation();
+                const n = items[+del.dataset.del];
+                workNoteHistory = workNoteHistory.filter(x => x !== n);
+                saveWorkNoteHistory();
+                render();
+                return;
+            }
+            const el = e.target.closest('.search-item');
+            if (el) pick(+el.dataset.i);
+        });
+        input.addEventListener('input', render);
+        input.addEventListener('focus', render);
         input.addEventListener('blur', close);
         input.addEventListener('keydown', e => {
             if (!isOpen()) return;
@@ -1657,6 +1761,7 @@
         }
         
         localStorage.setItem('paymentRecords', JSON.stringify(db));
+        rememberWorkNote(workNoteElement.value);
         clearInputFields(currentBaseDate, currentDocType, currentTaxMode, keptPrefix);
     }
 
@@ -2303,7 +2408,7 @@ function toggleSort(field) {
         document.getElementById('baseDate').value = `${y}${m}${d}`;
     }
     document.addEventListener('click', e => { if (!e.target.closest('.col')) document.getElementById('searchResults').style.display = 'none'; });
-    window.onload = () => { db.forEach(i => checkedIds.add(i.id)); initMonthFilter(); initBaseDate(); calculate(); initBankAutocomplete(); initTaxIdAutofill(); };
+    window.onload = () => { db.forEach(i => checkedIds.add(i.id)); initMonthFilter(); initBaseDate(); calculate(); initBankAutocomplete(); initTaxIdAutofill(); initWorkNoteSuggest(); };
 </script>
 
 </body>
