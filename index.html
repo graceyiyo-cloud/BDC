@@ -1349,6 +1349,12 @@
         if(pageId === 'vendorPage') { renderVendorTable(); }
     }
 
+    // 沒有扣款時直接用欄位上的稅額（含稅輸入＝輸入金額−未稅），不再用未稅×5% 重算，避免差 1 元
+    function taxOn(base, state) {
+        if (currentDocType !== '發票') return 0;
+        return state.keepTax && base === state.raw ? state.total - state.raw : Math.round(base * 0.05);
+    }
+
     function calculate(isManualRetention = false, isManualClean = false, isManualRaw = false, isManualTax = false) {
         const inputVal = parseFloat(document.getElementById('inputAmount').value) || 0;
         const rawInput = document.getElementById('rawAmount');
@@ -1398,6 +1404,7 @@
         }
         
         const total = raw + tax;
+        const keepTax = isManualTax || (currentTaxMode === '含稅' && !isManualRaw);
         const hasClean = document.getElementById('cleanCheck').checked;
         const cRate = parseFloat(document.getElementById('cleanRate').value) || 0;
         
@@ -1423,7 +1430,7 @@
             net = (subtotal - retention) + adj;
         } else {
             const amountBeforeTax = subtotal - retention;
-            appliedTaxForCalculation = (currentDocType === '發票' && !isManualTax) ? Math.round(amountBeforeTax * 0.05) : tax;
+            appliedTaxForCalculation = (currentDocType === '發票' && !isManualTax) ? taxOn(amountBeforeTax, { raw, total, keepTax }) : tax;
             net = amountBeforeTax + appliedTaxForCalculation + adj;
         }
         
@@ -1431,6 +1438,7 @@
             raw, 
             tax: appliedTaxForCalculation, 
             total, 
+            keepTax, 
             cRate, 
             cleanFee, 
             subtotal, 
@@ -1524,7 +1532,7 @@
         if (isRetentionChecked) {
             let finalInvoiceDisplay = 0;
             if (logicBase === '未稅') {
-                const mainTax = (currentDocType === '發票') ? Math.round(visualSubtotal * 0.05) : 0;
+                const mainTax = taxOn(visualSubtotal, state);
                 finalInvoiceDisplay = visualSubtotal + mainTax + adjDisplayNum;
             } else {
                 finalInvoiceDisplay = visualSubtotal + adjDisplayNum;
@@ -1561,7 +1569,7 @@
             }
             
             finalSumForDisplay = visualSubtotal - displayRetention;
-            const visualTax = (currentDocType === '發票') ? Math.round((visualSubtotal - displayRetention) * 0.05) : 0;
+            const visualTax = taxOn(visualSubtotal - displayRetention, state);
             
             if (visualTax > 0) { 
                 payableProcess += `+稅${fmt.format(visualTax)}`; 
